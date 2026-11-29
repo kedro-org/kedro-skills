@@ -1,5 +1,8 @@
 # Upcoming Release
 
+## Bug fixes and other changes
+- Fixed `kedro skills update` silently installing skills for non-desired IDEs
+
 # Release 0.3.0
 
 ## Major features and improvements
