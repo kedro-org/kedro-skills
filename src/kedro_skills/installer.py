@@ -22,6 +22,33 @@ class FileRecord:
     block_id: str | None = None
 
 
+@dataclass(frozen=True)
+class PlannedFile:
+    """A file, or an ``AGENTS.md`` block, that an install is about to write.
+
+    ``content`` is the exact bytes to be written; for an ``agents_md_block`` it
+    is the block alone (markers inclusive).  ``sha256`` therefore matches the
+    hash the resulting :class:`FileRecord` will carry.
+    """
+
+    path: str
+    content: bytes
+    kind: str = "managed_copy"
+    block_id: str | None = None
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.content).hexdigest()
+
+
+def write_planned(planned: PlannedFile, project_root: Path) -> FileRecord:
+    """Write a whole-file *planned* entry to disk and return its record."""
+    dest = project_root / planned.path
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(planned.content)
+    return FileRecord(path=planned.path, sha256=planned.sha256, kind=planned.kind)
+
+
 def compute_sha256(path: Path) -> str:
     """Return the hex-encoded SHA-256 digest of *path*."""
     h = hashlib.sha256()
@@ -53,6 +80,16 @@ def _resolve_skill_path(skill_id: str) -> Path:
     )
 
 
+def plan_canonical(skill: SkillMetadata) -> PlannedFile:
+    """Return the canonical ``SKILL.md`` for *skill* without writing it."""
+    rel = Path(".agents", "skills", skill.id, "SKILL.md")
+    return PlannedFile(
+        path=rel.as_posix(),
+        content=_resolve_skill_path(skill.id).read_bytes(),
+        kind="managed_copy",
+    )
+
+
 def write_canonical(skill: SkillMetadata, project_root: Path) -> FileRecord:
     """Copy the packaged ``SKILL.md`` to the project's canonical location.
 
@@ -61,12 +98,4 @@ def write_canonical(skill: SkillMetadata, project_root: Path) -> FileRecord:
 
     Pure — does **not** touch ``.installed.json``.
     """
-    source = _resolve_skill_path(skill.id)
-    content = source.read_bytes()
-
-    rel = Path(".agents", "skills", skill.id, "SKILL.md")
-    dest = project_root / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(content)
-
-    return FileRecord(path=str(rel), sha256=compute_sha256(dest), kind="managed_copy")
+    return write_planned(plan_canonical(skill), project_root)

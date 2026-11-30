@@ -6,7 +6,7 @@ import hashlib
 import re
 from typing import TYPE_CHECKING
 
-from kedro_skills.installer import FileRecord
+from kedro_skills.installer import FileRecord, PlannedFile
 from kedro_skills.renderers._pointer import pointer_body
 
 if TYPE_CHECKING:
@@ -51,6 +51,21 @@ def _make_block(skill: SkillMetadata) -> str:
 
 def _sha256_of(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def plan(skill: SkillMetadata) -> list[PlannedFile]:
+    """Return the managed block :func:`render` would write, without writing it.
+
+    ``content`` is the block alone (markers inclusive), not the whole file.
+    """
+    return [
+        PlannedFile(
+            path="AGENTS.md",
+            content=_make_block(skill).encode("utf-8"),
+            kind="agents_md_block",
+            block_id=_block_id(skill.id),
+        )
+    ]
 
 
 def render(skill: SkillMetadata, project_root: Path) -> list[FileRecord]:
