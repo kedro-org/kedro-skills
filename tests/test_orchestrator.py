@@ -10,7 +10,7 @@ from click.testing import CliRunner
 
 from kedro_skills import cli, installer, orchestrator
 from kedro_skills.cli import skills
-from kedro_skills.registry import RENAMED_SKILL_IDS, get_skill
+from kedro_skills.registry import RENAMED_SKILL_IDS, get_skill, load_registry
 from kedro_skills.state import read
 
 if TYPE_CHECKING:
@@ -628,6 +628,32 @@ class TestInstallConflicts:
         assert rule.read_text(encoding="utf-8") != "user edit\n"
         assert _RULE in _recorded_paths(kedro_project, "kedro-catalog-config")
 
+    def test_install_all_installs_the_rest_and_exits_1(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One conflicting skill doesn't stop --all, but the run exits 1."""
+        monkeypatch.chdir(kedro_project)
+        rule = _leave_unmanaged_rule(kedro_project, "user edit\n")
+
+        result = CliRunner().invoke(skills, ["install", "--all", "--ide", "cursor"])
+        assert result.exit_code == 1, result.output
+        assert "Install of 'kedro-catalog-config' refused." in result.output
+        assert rule.read_text(encoding="utf-8") == "user edit\n"
+
+        installed = read(kedro_project).skills
+        assert "kedro-catalog-config" not in installed
+        others = [s.id for s in load_registry() if s.id != "kedro-catalog-config"]
+        assert others
+        assert set(others) <= set(installed)
+
+    def test_install_all_without_conflicts_exits_0(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        result = CliRunner().invoke(skills, ["install", "--all", "--ide", "cursor"])
+        assert result.exit_code == 0, result.output
+        assert "refused" not in result.output
+
     def test_forced_install_reports_overwritten_conflicts(
         self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -766,6 +792,26 @@ class TestRenamedSkills:
         assert "<!-- kedro-skills:kedro-catalog-config:start -->" in agents_md
 
         assert list(read(kedro_project).skills) == ["kedro-catalog-config"]
+
+    def test_update_refuses_over_unmanaged_file_and_exits_1(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Moving to the new id must not overwrite an unmanaged file there."""
+        _install_under_old_id(kedro_project, "catalog-config", ["cursor"])
+        new_rule = kedro_project / ".cursor/rules/kedro-catalog-config.mdc"
+        new_rule.write_text("user's own rule\n", encoding="utf-8")
+        monkeypatch.chdir(kedro_project)
+        # update never prompts, even when it could.
+        monkeypatch.setattr(cli, "_is_interactive", lambda: True)
+
+        result = CliRunner().invoke(skills, ["update"])
+        assert result.exit_code == 1, result.output
+        assert "Update of 'kedro-catalog-config' refused." in result.output
+        assert ".cursor/rules/kedro-catalog-config.mdc" in result.output
+        assert "Overwrite" not in result.output
+
+        assert new_rule.read_text(encoding="utf-8") == "user's own rule\n"
+        assert list(read(kedro_project).skills) == ["catalog-config"]
 
     def test_update_refuses_when_old_files_modified(
         self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
