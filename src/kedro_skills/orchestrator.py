@@ -173,7 +173,12 @@ def find_conflicts(
     the install would write.  For ``AGENTS.md`` only the skill's own block is
     compared; the file itself is shared.  An untracked file identical to what
     would be written is not a conflict: the install records it as managed.
+
+    Tracked paths are compared with forward slashes: versions up to 0.3.0
+    recorded the canonical path with ``str(Path)``, which is backslashed on
+    Windows.
     """
+    tracked = {(path.replace("\\", "/"), block_id) for path, block_id in tracked}
     conflicts: list[DriftedFile] = []
     for planned in _plan_install(skill, ides):
         if (planned.path, planned.block_id) in tracked:

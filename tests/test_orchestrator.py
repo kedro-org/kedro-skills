@@ -684,6 +684,22 @@ class TestInstallConflicts:
         assert content.startswith("# My own notes\n")
         assert "<!-- kedro-skills:kedro-catalog-config:start -->" in content
 
+    def test_backslashed_tracked_path_is_not_a_conflict(
+        self, kedro_project: Path
+    ) -> None:
+        """State from <= 0.3.0 on Windows records the canonical path with
+        backslashes; a changed canonical must still count as tracked."""
+        skill = get_skill("kedro-catalog-config")
+        canonical = kedro_project / ".agents/skills/kedro-catalog-config/SKILL.md"
+        canonical.parent.mkdir(parents=True)
+        canonical.write_text("previous release's skill text\n", encoding="utf-8")
+        tracked = {(".agents\\skills\\kedro-catalog-config\\SKILL.md", None)}
+
+        assert orchestrator.find_conflicts(kedro_project, skill, [], tracked) == []
+        assert [
+            c.path for c in orchestrator.find_conflicts(kedro_project, skill, [], set())
+        ] == [".agents/skills/kedro-catalog-config/SKILL.md"]
+
     @pytest.mark.parametrize("ides", [None, [], ["cursor", "copilot", "claude"]])
     def test_plan_matches_what_install_records(
         self, kedro_project: Path, ides: list[str] | None
