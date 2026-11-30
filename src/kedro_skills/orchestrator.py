@@ -81,6 +81,8 @@ class OperationResult:
     kept: list[DriftedFile] = field(default_factory=list)
     # Untracked files already on disk that the operation would overwrite.
     conflicts: list[DriftedFile] = field(default_factory=list)
+    # Untracked files that a forced operation did overwrite.
+    overwritten: list[DriftedFile] = field(default_factory=list)
 
 
 def _extract_block(content: str, block_id: str) -> str | None:
@@ -269,6 +271,7 @@ def install_skill(
         operation="install",
         requested_ides=requested,
         written=all_records,
+        overwritten=conflicts,
     )
 
 
@@ -306,6 +309,7 @@ def update_skills(project_root: Path, force: bool = False) -> list[OperationResu
                 written=result.written,
                 refused=result.refused,
                 conflicts=result.conflicts,
+                overwritten=result.overwritten,
             )
         )
 

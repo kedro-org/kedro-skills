@@ -628,6 +628,18 @@ class TestInstallConflicts:
         assert rule.read_text(encoding="utf-8") != "user edit\n"
         assert _RULE in _recorded_paths(kedro_project, "kedro-catalog-config")
 
+    def test_forced_install_reports_overwritten_conflicts(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        _leave_unmanaged_rule(kedro_project, "user edit\n")
+
+        result = orchestrator.install_skill(
+            "kedro-catalog-config", kedro_project, ides=["cursor"], force=True
+        )
+        assert result.conflicts == []
+        assert [d.path for d in result.overwritten] == [_RULE]
+
     def test_identical_untracked_file_is_adopted(
         self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

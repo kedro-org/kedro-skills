@@ -128,8 +128,8 @@ commands report anonymous usage events:
 
 | Event | Properties |
 |---|---|
-| `kedro_skills_install` | `skill_id`, `target_ides` (sorted, comma-separated), `install_all` (whether `--all` was used), `success` |
-| `kedro_skills_update` | `skills_updated` (count), `drift_detected` (whether locally modified skill files were found), `success` |
+| `kedro_skills_install` | `skill_id`, `target_ides` (sorted, comma-separated), `install_all` (whether `--all` was used), `success`, `drift_detected` (whether locally modified skill files were found), `conflicts_detected` (whether files not managed by kedro-skills were found at the skill's target paths) |
+| `kedro_skills_update` | `skills_updated` (count), `drift_detected` (whether locally modified skill files were found), `conflicts_detected` (whether files not managed by kedro-skills were found at target paths), `success` |
 | `kedro_skills_uninstall` | `skill_id` |
 
 Skill ids are reported when they match a skill shipped with this package;

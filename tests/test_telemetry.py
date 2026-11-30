@@ -25,6 +25,9 @@ def _result(
     written: bool = True,
     refused: bool = False,
     skill_id: str = "kedro-catalog-config",
+    *,
+    conflicts: bool = False,
+    overwritten: bool = False,
 ) -> OperationResult:
     return OperationResult(
         skill_id=skill_id,
@@ -32,6 +35,8 @@ def _result(
         requested_ides=["cursor", "claude"],
         written=[_RECORD] if written else [],
         refused=[_DRIFT] if refused else [],
+        conflicts=[_DRIFT] if conflicts else [],
+        overwritten=[_DRIFT] if overwritten else [],
     )
 
 
@@ -107,6 +112,8 @@ class TestTrackInstall:
                     "target_ides": "claude,cursor",
                     "install_all": False,
                     "success": True,
+                    "drift_detected": False,
+                    "conflicts_detected": False,
                 },
             )
         ]
@@ -123,6 +130,36 @@ class TestTrackInstall:
         _, properties = sent_events[0]
         assert properties["success"] is False
         assert properties["install_all"] is True
+        assert properties["drift_detected"] is True
+        assert properties["conflicts_detected"] is False
+
+    def test_conflict_refused_install(
+        self, sent_events: list[tuple[str, dict[str, Any]]], tmp_path: Path
+    ) -> None:
+        telemetry.track_install(
+            _result("install", written=False, conflicts=True),
+            install_all=False,
+            project_root=tmp_path,
+        )
+
+        _, properties = sent_events[0]
+        assert properties["success"] is False
+        assert properties["drift_detected"] is False
+        assert properties["conflicts_detected"] is True
+
+    def test_overwritten_conflicts_are_reported(
+        self, sent_events: list[tuple[str, dict[str, Any]]], tmp_path: Path
+    ) -> None:
+        """Conflicts overwritten at the prompt or with --force still count."""
+        telemetry.track_install(
+            _result("install", overwritten=True),
+            install_all=False,
+            project_root=tmp_path,
+        )
+
+        _, properties = sent_events[0]
+        assert properties["success"] is True
+        assert properties["conflicts_detected"] is True
 
     def test_install_failure_masks_unknown_id(
         self, sent_events: list[tuple[str, dict[str, Any]]], tmp_path: Path
@@ -153,9 +190,28 @@ class TestTrackUpdate:
         assert sent_events == [
             (
                 "kedro_skills_update",
-                {"skills_updated": 1, "drift_detected": True, "success": True},
+                {
+                    "skills_updated": 1,
+                    "drift_detected": True,
+                    "conflicts_detected": False,
+                    "success": True,
+                },
             )
         ]
+
+    def test_conflicts_detected(
+        self, sent_events: list[tuple[str, dict[str, Any]]], tmp_path: Path
+    ) -> None:
+        results = [
+            _result("update"),
+            _result("update", written=False, conflicts=True, skill_id="other"),
+        ]
+
+        telemetry.track_update(results, tmp_path)
+
+        _, properties = sent_events[0]
+        assert properties["drift_detected"] is False
+        assert properties["conflicts_detected"] is True
 
     def test_nothing_installed(
         self, sent_events: list[tuple[str, dict[str, Any]]], tmp_path: Path
@@ -165,7 +221,12 @@ class TestTrackUpdate:
         assert sent_events == [
             (
                 "kedro_skills_update",
-                {"skills_updated": 0, "drift_detected": False, "success": True},
+                {
+                    "skills_updated": 0,
+                    "drift_detected": False,
+                    "conflicts_detected": False,
+                    "success": True,
+                },
             )
         ]
 
