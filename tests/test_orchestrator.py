@@ -358,7 +358,7 @@ class TestUninstallDrift:
         result = runner.invoke(
             skills, ["install", "kedro-catalog-config"], input="all\n"
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "refused" in result.output
         assert ".cursor/rules/kedro-catalog-config.mdc" in result.output
         assert cursor_file.read_text(encoding="utf-8") == "user modified content"
@@ -574,7 +574,7 @@ class TestInstallConflicts:
         result = CliRunner().invoke(
             skills, ["install", "kedro-catalog-config", "--ide", "cursor"]
         )
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 1, result.output
         assert "refused" in result.output
         assert "not managed by kedro-skills" in result.output
         assert _RULE in result.output
@@ -594,7 +594,7 @@ class TestInstallConflicts:
         result = CliRunner().invoke(
             skills, ["install", "kedro-catalog-config", "--ide", "cursor"], input="n\n"
         )
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 1, result.output
         assert "Overwrite" in result.output
         assert rule.read_text(encoding="utf-8") == "user edit\n"
         assert "kedro-catalog-config" not in read(kedro_project).skills
@@ -665,6 +665,7 @@ class TestInstallConflicts:
         runner.invoke(skills, ["uninstall", "kedro-catalog-config", "--keep-modified"])
 
         result = runner.invoke(skills, ["install", "kedro-catalog-config", "--ide", ""])
+        assert result.exit_code == 1, result.output
         assert "refused" in result.output
         assert "AGENTS.md" in result.output
         assert "My notes." in agents_md.read_text(encoding="utf-8")

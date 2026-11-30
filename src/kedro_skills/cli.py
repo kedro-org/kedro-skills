@@ -155,6 +155,16 @@ def _confirm_conflicts(
     return install_skill(result.skill_id, project_root, ides=ides, force=True)
 
 
+def _exit_on_conflicts(results: list[OperationResult]) -> None:
+    """Exit with status 1 if any operation was refused over untracked files.
+
+    Lets CI tell a refused install apart from a successful one.  Drift
+    refusals keep exiting 0.
+    """
+    if any(result.conflicts for result in results):
+        click.get_current_context().exit(1)
+
+
 @skills.command(name="install")
 @click.argument("skill_id", required=False)
 @click.option(
@@ -188,6 +198,7 @@ def install_cmd(
 
     if install_all:
         registry = load_registry()
+        results = []
         for skill in registry:
             result = install_skill(
                 skill.id, project_root, ides=parsed_ides, force=force
@@ -195,6 +206,8 @@ def install_cmd(
             result = _confirm_conflicts(result, project_root, parsed_ides)
             _print_result(result)
             track_install(result, install_all=True, project_root=project_root)
+            results.append(result)
+        _exit_on_conflicts(results)
     elif skill_id:
         if parsed_ides is None:
             parsed_ides = _prompt_ide_selection(skill_id)
@@ -210,6 +223,7 @@ def install_cmd(
         result = _confirm_conflicts(result, project_root, parsed_ides)
         _print_result(result)
         track_install(result, install_all=False, project_root=project_root)
+        _exit_on_conflicts([result])
     else:
         raise click.UsageError("Provide a SKILL_ID or use --all.")
 
@@ -240,6 +254,7 @@ def update_cmd(force: bool) -> None:
         for result in results:
             _print_result(result)
     track_update(results, project_root)
+    _exit_on_conflicts(results)
 
 
 @skills.command(name="uninstall")
