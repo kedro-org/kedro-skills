@@ -8,7 +8,12 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from kedro_skills import __version__
-from kedro_skills.installer import FileRecord, write_canonical
+from kedro_skills.installer import (
+    FileRecord,
+    compute_sha256,
+    plan_canonical,
+    write_canonical,
+)
 from kedro_skills.registry import RENAMED_SKILL_IDS, get_skill
 from kedro_skills.renderers import agents_md, claude, copilot, cursor
 from kedro_skills.state import DriftedFile, SkillState
@@ -17,15 +22,23 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from kedro_skills.installer import PlannedFile
     from kedro_skills.registry import SkillMetadata
     from kedro_skills.state import InstalledState
 
     _RendererFn = Callable[[SkillMetadata, Path], list[FileRecord]]
+    _PlannerFn = Callable[[SkillMetadata, bytes], list[PlannedFile]]
 
 _IDE_RENDERERS: dict[str, _RendererFn] = {
     "cursor": cursor.render,
     "copilot": copilot.render,
     "claude": claude.render,
+}
+
+_IDE_PLANNERS: dict[str, _PlannerFn] = {
+    "cursor": lambda skill, _canonical: cursor.plan(skill),
+    "copilot": lambda skill, _canonical: copilot.plan(skill),
+    "claude": claude.plan,
 }
 
 _VALID_IDES = frozenset(_IDE_RENDERERS.keys())
@@ -66,6 +79,10 @@ class OperationResult:
     written: list[FileRecord] = field(default_factory=list)
     refused: list[DriftedFile] = field(default_factory=list)
     kept: list[DriftedFile] = field(default_factory=list)
+    # Untracked files already on disk that the operation would overwrite.
+    conflicts: list[DriftedFile] = field(default_factory=list)
+    # Untracked files that a forced operation did overwrite.
+    overwritten: list[DriftedFile] = field(default_factory=list)
 
 
 def _extract_block(content: str, block_id: str) -> str | None:
@@ -82,12 +99,31 @@ def _extract_block(content: str, block_id: str) -> str | None:
     return None
 
 
+def _actual_sha256(
+    project_root: Path, path: str, kind: str, block_id: str | None
+) -> str | None:
+    """Hash what is on disk at *path*, as a record of *kind* would be hashed.
+
+    For an ``agents_md_block`` only the block between its markers is hashed.
+    Returns ``None`` when the file, or the block, is absent.
+    """
+    abs_path = project_root / path
+    if not abs_path.is_file():
+        return None
+    if kind == "agents_md_block" and block_id:
+        block_text = _extract_block(abs_path.read_text(encoding="utf-8"), block_id)
+        if block_text is None:
+            return None
+        return hashlib.sha256(block_text.encode("utf-8")).hexdigest()
+    return compute_sha256(abs_path)
+
+
 def check_drift_for_skill(project_root: Path, skill_id: str) -> list[DriftedFile]:
     """Block-aware drift check that handles AGENTS.md blocks correctly.
 
     For ``agents_md_block`` records, extracts the block between markers,
     hashes only that text, and compares against the stored SHA-256.
-    For other record kinds, delegates to normal full-file drift detection.
+    For other record kinds, compares the whole file's SHA-256.
     """
     from kedro_skills.state import read  # noqa: PLC0415
 
@@ -97,59 +133,70 @@ def check_drift_for_skill(project_root: Path, skill_id: str) -> list[DriftedFile
 
     drifted: list[DriftedFile] = []
     for rec in installed.skills[skill_id].files:
-        abs_path = project_root / rec.path
-        if rec.kind == "agents_md_block" and rec.block_id:
-            if not abs_path.is_file():
-                drifted.append(
-                    DriftedFile(
-                        path=rec.path,
-                        expected_sha256=rec.sha256,
-                        actual_sha256=None,
-                    )
-                )
-                continue
-            content = abs_path.read_text(encoding="utf-8")
-            block_text = _extract_block(content, rec.block_id)
-            if block_text is None:
-                drifted.append(
-                    DriftedFile(
-                        path=rec.path,
-                        expected_sha256=rec.sha256,
-                        actual_sha256=None,
-                    )
-                )
-            else:
-                actual = hashlib.sha256(block_text.encode("utf-8")).hexdigest()
-                if actual != rec.sha256:
-                    drifted.append(
-                        DriftedFile(
-                            path=rec.path,
-                            expected_sha256=rec.sha256,
-                            actual_sha256=actual,
-                        )
-                    )
-        elif not abs_path.is_file():
+        actual = _actual_sha256(project_root, rec.path, rec.kind, rec.block_id)
+        if actual != rec.sha256:
             drifted.append(
                 DriftedFile(
                     path=rec.path,
                     expected_sha256=rec.sha256,
-                    actual_sha256=None,
+                    actual_sha256=actual,
                 )
             )
-        else:
-            from kedro_skills.installer import compute_sha256  # noqa: PLC0415
-
-            actual = compute_sha256(abs_path)
-            if actual != rec.sha256:
-                drifted.append(
-                    DriftedFile(
-                        path=rec.path,
-                        expected_sha256=rec.sha256,
-                        actual_sha256=actual,
-                    )
-                )
 
     return drifted
+
+
+def _target_ides(skill: SkillMetadata, ides: list[str] | None) -> list[str]:
+    """Return the IDEs to render for: all supported ones when *ides* is None."""
+    if ides is None:
+        return [ide for ide in skill.ide_support if ide in _VALID_IDES]
+    return [ide for ide in ides if ide in _VALID_IDES]
+
+
+def _plan_install(skill: SkillMetadata, ides: list[str] | None) -> list[PlannedFile]:
+    """Return every file (and AGENTS.md block) an install would write."""
+    canonical = plan_canonical(skill)
+    planned = [canonical, *agents_md.plan(skill)]
+    for ide in _target_ides(skill, ides):
+        planned.extend(_IDE_PLANNERS[ide](skill, canonical.content))
+    return planned
+
+
+def find_conflicts(
+    project_root: Path,
+    skill: SkillMetadata,
+    ides: list[str] | None,
+    tracked: set[tuple[str, str | None]],
+) -> list[DriftedFile]:
+    """Return untracked files on disk that an install would overwrite.
+
+    A planned file conflicts when it is not in *tracked* (``(path, block_id)``
+    pairs recorded in state), already exists on disk, and differs from what
+    the install would write.  For ``AGENTS.md`` only the skill's own block is
+    compared; the file itself is shared.  An untracked file identical to what
+    would be written is not a conflict: the install records it as managed.
+
+    Tracked paths are compared with forward slashes: versions up to 0.3.0
+    recorded the canonical path with ``str(Path)``, which is backslashed on
+    Windows.
+    """
+    tracked = {(path.replace("\\", "/"), block_id) for path, block_id in tracked}
+    conflicts: list[DriftedFile] = []
+    for planned in _plan_install(skill, ides):
+        if (planned.path, planned.block_id) in tracked:
+            continue
+        actual = _actual_sha256(
+            project_root, planned.path, planned.kind, planned.block_id
+        )
+        if actual is not None and actual != planned.sha256:
+            conflicts.append(
+                DriftedFile(
+                    path=planned.path,
+                    expected_sha256=planned.sha256,
+                    actual_sha256=actual,
+                )
+            )
+    return conflicts
 
 
 def _dispatch_renderers(
@@ -159,13 +206,7 @@ def _dispatch_renderers(
     records: list[FileRecord] = []
     records.extend(agents_md.render(skill, project_root))
 
-    target_ides = (
-        [ide for ide in skill.ide_support if ide in _VALID_IDES]
-        if ides is None
-        else [ide for ide in ides if ide in _VALID_IDES]
-    )
-
-    for ide in target_ides:
+    for ide in _target_ides(skill, ides):
         renderer = _IDE_RENDERERS[ide]
         records.extend(renderer(skill, project_root))
 
@@ -189,7 +230,8 @@ def install_skill(
     requested = (
         ides if ides is not None else [i for i in skill.ide_support if i in _VALID_IDES]
     )
-    old_ids = _installed_old_ids(state.read(project_root), skill_id)
+    before = state.read(project_root)
+    old_ids = _installed_old_ids(before, skill_id)
 
     drifted = check_drift_for_skill(project_root, skill_id)
     for old_id in old_ids:
@@ -197,12 +239,20 @@ def install_skill(
             replace(d, previous_id=old_id)
             for d in check_drift_for_skill(project_root, old_id)
         )
-    if drifted and not force:
+    tracked = {
+        (rec.path, rec.block_id)
+        for installed_id in [skill_id, *old_ids]
+        if installed_id in before.skills
+        for rec in before.skills[installed_id].files
+    }
+    conflicts = find_conflicts(project_root, skill, ides, tracked)
+    if (drifted or conflicts) and not force:
         return OperationResult(
             skill_id=skill_id,
             operation="install",
             requested_ides=requested,
             refused=drifted,
+            conflicts=conflicts,
         )
 
     for old_id in old_ids:
@@ -221,6 +271,7 @@ def install_skill(
         operation="install",
         requested_ides=requested,
         written=all_records,
+        overwritten=conflicts,
     )
 
 
@@ -255,6 +306,8 @@ def update_skills(project_root: Path, force: bool = False) -> list[OperationResu
                 requested_ides=result.requested_ides,
                 written=result.written,
                 refused=result.refused,
+                conflicts=result.conflicts,
+                overwritten=result.overwritten,
             )
         )
 

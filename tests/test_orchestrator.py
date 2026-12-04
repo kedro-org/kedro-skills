@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 import pytest
 from click.testing import CliRunner
 
-from kedro_skills import installer, orchestrator
+from kedro_skills import cli, installer, orchestrator
 from kedro_skills.cli import skills
-from kedro_skills.registry import RENAMED_SKILL_IDS, get_skill
+from kedro_skills.registry import RENAMED_SKILL_IDS, get_skill, load_registry
 from kedro_skills.state import read
 
 if TYPE_CHECKING:
@@ -366,10 +366,10 @@ class TestUninstallDrift:
         assert "modified" not in result.output
         assert "Keep" not in result.output
 
-    def test_reinstall_after_keep_modified_works(
+    def test_reinstall_after_keep_modified_keeps_the_kept_file(
         self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """After keep-modified, a fresh install succeeds without --force."""
+        """A file kept by keep-modified is not overwritten by a later install."""
         monkeypatch.chdir(kedro_project)
         runner = CliRunner()
         runner.invoke(skills, ["install", "kedro-catalog-config"], input="all\n")
@@ -382,9 +382,10 @@ class TestUninstallDrift:
         result = runner.invoke(
             skills, ["install", "kedro-catalog-config"], input="all\n"
         )
-        assert result.exit_code == 0
-        assert "Installed" in result.output
-        assert "refused" not in result.output.lower()
+        assert result.exit_code == 1
+        assert "refused" in result.output
+        assert ".cursor/rules/kedro-catalog-config.mdc" in result.output
+        assert cursor_file.read_text(encoding="utf-8") == "user modified content"
 
     def test_drift_does_not_delete_non_drifted_files(
         self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
@@ -565,6 +566,217 @@ class TestParametersAndConfigSkill:
         agents_md = (kedro_project / "AGENTS.md").read_text(encoding="utf-8")
         assert "<!-- kedro-skills:kedro-catalog-config:start -->" in agents_md
         assert "kedro-parameters-and-config" not in agents_md
+
+
+_RULE = ".cursor/rules/kedro-catalog-config.mdc"
+
+
+def _leave_unmanaged_rule(project_root: Path, content: str) -> Path:
+    """Install, edit the Cursor rule, then uninstall keeping it as unmanaged."""
+    runner = CliRunner()
+    runner.invoke(skills, ["install", "kedro-catalog-config", "--ide", "cursor"])
+    rule = project_root / _RULE
+    rule.write_text(content, encoding="utf-8")
+    runner.invoke(skills, ["uninstall", "kedro-catalog-config", "--keep-modified"])
+    assert "kedro-catalog-config" not in read(project_root).skills
+    return rule
+
+
+def _recorded_paths(project_root: Path, skill_id: str) -> set[str]:
+    return {rec.path for rec in read(project_root).skills[skill_id].files}
+
+
+class TestInstallConflicts:
+    """Install must not silently overwrite files kedro-skills does not manage."""
+
+    def test_refuses_without_tty_and_names_the_file(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        rule = _leave_unmanaged_rule(kedro_project, "user edit\n")
+
+        result = CliRunner().invoke(
+            skills, ["install", "kedro-catalog-config", "--ide", "cursor"]
+        )
+        assert result.exit_code == 1, result.output
+        assert "refused" in result.output
+        assert "not managed by kedro-skills" in result.output
+        assert _RULE in result.output
+        assert "--force" in result.output
+
+        assert rule.read_text(encoding="utf-8") == "user edit\n"
+        assert "kedro-catalog-config" not in read(kedro_project).skills
+        assert not (kedro_project / ".agents/skills/kedro-catalog-config").exists()
+
+    def test_interactive_abort_leaves_the_file(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        rule = _leave_unmanaged_rule(kedro_project, "user edit\n")
+        monkeypatch.setattr(cli, "_is_interactive", lambda: True)
+
+        result = CliRunner().invoke(
+            skills, ["install", "kedro-catalog-config", "--ide", "cursor"], input="n\n"
+        )
+        assert result.exit_code == 1, result.output
+        assert "Overwrite" in result.output
+        assert rule.read_text(encoding="utf-8") == "user edit\n"
+        assert "kedro-catalog-config" not in read(kedro_project).skills
+
+    def test_interactive_confirm_overwrites_and_records(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        rule = _leave_unmanaged_rule(kedro_project, "user edit\n")
+        monkeypatch.setattr(cli, "_is_interactive", lambda: True)
+
+        result = CliRunner().invoke(
+            skills, ["install", "kedro-catalog-config", "--ide", "cursor"], input="y\n"
+        )
+        assert result.exit_code == 0, result.output
+        assert "Installed 'kedro-catalog-config'" in result.output
+        assert rule.read_text(encoding="utf-8") != "user edit\n"
+        assert _RULE in _recorded_paths(kedro_project, "kedro-catalog-config")
+
+    def test_force_overwrites_and_records(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        rule = _leave_unmanaged_rule(kedro_project, "user edit\n")
+
+        result = CliRunner().invoke(
+            skills, ["install", "kedro-catalog-config", "--ide", "cursor", "--force"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "Installed 'kedro-catalog-config'" in result.output
+        assert rule.read_text(encoding="utf-8") != "user edit\n"
+        assert _RULE in _recorded_paths(kedro_project, "kedro-catalog-config")
+
+    def test_install_all_installs_the_rest_and_exits_1(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One conflicting skill doesn't stop --all, but the run exits 1."""
+        monkeypatch.chdir(kedro_project)
+        rule = _leave_unmanaged_rule(kedro_project, "user edit\n")
+
+        result = CliRunner().invoke(skills, ["install", "--all", "--ide", "cursor"])
+        assert result.exit_code == 1, result.output
+        assert "Install of 'kedro-catalog-config' refused." in result.output
+        assert rule.read_text(encoding="utf-8") == "user edit\n"
+
+        installed = read(kedro_project).skills
+        assert "kedro-catalog-config" not in installed
+        others = [s.id for s in load_registry() if s.id != "kedro-catalog-config"]
+        assert others
+        assert set(others) <= set(installed)
+
+    def test_install_all_without_conflicts_exits_0(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        result = CliRunner().invoke(skills, ["install", "--all", "--ide", "cursor"])
+        assert result.exit_code == 0, result.output
+        assert "refused" not in result.output
+
+    def test_forced_install_reports_overwritten_conflicts(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        _leave_unmanaged_rule(kedro_project, "user edit\n")
+
+        result = orchestrator.install_skill(
+            "kedro-catalog-config", kedro_project, ides=["cursor"], force=True
+        )
+        assert result.conflicts == []
+        assert [d.path for d in result.overwritten] == [_RULE]
+
+    def test_identical_untracked_file_is_adopted(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        runner = CliRunner()
+        runner.invoke(skills, ["install", "kedro-catalog-config", "--ide", "cursor"])
+        original = (kedro_project / _RULE).read_bytes()
+        runner.invoke(skills, ["uninstall", "kedro-catalog-config"])
+        rule = kedro_project / _RULE
+        rule.parent.mkdir(parents=True, exist_ok=True)
+        rule.write_bytes(original)
+
+        result = runner.invoke(
+            skills, ["install", "kedro-catalog-config", "--ide", "cursor"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "refused" not in result.output
+        assert "Installed 'kedro-catalog-config'" in result.output
+        assert _RULE in _recorded_paths(kedro_project, "kedro-catalog-config")
+
+    def test_leftover_agents_md_block_is_a_conflict(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """keep-modified leaves a drifted block's markers; install must not
+        overwrite it silently."""
+        monkeypatch.chdir(kedro_project)
+        runner = CliRunner()
+        runner.invoke(skills, ["install", "kedro-catalog-config", "--ide", ""])
+        agents_md = kedro_project / "AGENTS.md"
+        edited = agents_md.read_text(encoding="utf-8").replace(
+            "## Kedro catalog config", "## Kedro catalog config\n\nMy notes."
+        )
+        assert "My notes." in edited
+        agents_md.write_text(edited, encoding="utf-8")
+        runner.invoke(skills, ["uninstall", "kedro-catalog-config", "--keep-modified"])
+
+        result = runner.invoke(skills, ["install", "kedro-catalog-config", "--ide", ""])
+        assert result.exit_code == 1, result.output
+        assert "refused" in result.output
+        assert "AGENTS.md" in result.output
+        assert "My notes." in agents_md.read_text(encoding="utf-8")
+
+    def test_existing_agents_md_without_the_block_is_not_a_conflict(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        (kedro_project / "AGENTS.md").write_text("# My own notes\n", encoding="utf-8")
+
+        result = CliRunner().invoke(
+            skills, ["install", "kedro-catalog-config", "--ide", ""]
+        )
+        assert "refused" not in result.output
+        content = (kedro_project / "AGENTS.md").read_text(encoding="utf-8")
+        assert content.startswith("# My own notes\n")
+        assert "<!-- kedro-skills:kedro-catalog-config:start -->" in content
+
+    def test_backslashed_tracked_path_is_not_a_conflict(
+        self, kedro_project: Path
+    ) -> None:
+        """State from <= 0.3.0 on Windows records the canonical path with
+        backslashes; a changed canonical must still count as tracked."""
+        skill = get_skill("kedro-catalog-config")
+        canonical = kedro_project / ".agents/skills/kedro-catalog-config/SKILL.md"
+        canonical.parent.mkdir(parents=True)
+        canonical.write_text("previous release's skill text\n", encoding="utf-8")
+        tracked = {(".agents\\skills\\kedro-catalog-config\\SKILL.md", None)}
+
+        assert orchestrator.find_conflicts(kedro_project, skill, [], tracked) == []
+        assert [
+            c.path for c in orchestrator.find_conflicts(kedro_project, skill, [], set())
+        ] == [".agents/skills/kedro-catalog-config/SKILL.md"]
+
+    @pytest.mark.parametrize("ides", [None, [], ["cursor", "copilot", "claude"]])
+    def test_plan_matches_what_install_records(
+        self, kedro_project: Path, ides: list[str] | None
+    ) -> None:
+        """Adoption relies on planned hashes equalling the recorded ones."""
+        skill = get_skill("kedro-catalog-config")
+        planned = {
+            (p.path, p.block_id, p.sha256)
+            for p in orchestrator._plan_install(skill, ides)
+        }
+        result = orchestrator.install_skill(
+            "kedro-catalog-config", kedro_project, ides=ides
+        )
+        written = {(r.path, r.block_id, r.sha256) for r in result.written}
+        assert planned == written
 
 
 def _install_under_old_id(project_root: Path, old_id: str, ides: list[str]) -> None:

@@ -70,11 +70,12 @@ an alias for the new name.
 | `kedro skills install <id>` | Install a skill for all supported IDEs |
 | `kedro skills install --all` | Install every available skill |
 | `kedro skills install --ide cursor,claude` | Restrict to specific IDEs |
-| `kedro skills install --force` | Overwrite even if files were hand-edited |
+| `kedro skills install --force` | Overwrite even if files were hand-edited or aren't managed by kedro-skills |
 | `kedro skills update` | Re-render all installed skills (picks up package upgrades) |
-| `kedro skills update --force` | Overwrite modified files during update |
+| `kedro skills update --force` | Overwrite modified or unmanaged files during update |
 | `kedro skills uninstall <id>` | Remove a skill and all its managed files |
 | `kedro skills uninstall --force` | Remove even if files were hand-edited |
+| `kedro skills uninstall --keep-modified` | Remove the skill but keep hand-edited files, no longer managed |
 
 ## IDE-specific notes
 
@@ -115,6 +116,12 @@ echo "modified" > .cursor/rules/kedro-catalog-config.mdc
 kedro skills update          # refuses and names the modified file
 kedro skills update --force  # overwrites your edit with the managed version
 
+# Files kedro-skills doesn't manage are never overwritten silently
+echo "my own rule" > .cursor/rules/kedro-catalog-config.mdc
+kedro skills uninstall kedro-catalog-config --keep-modified  # keeps your edited file
+kedro skills install kedro-catalog-config  # asks before overwriting it (answer y to continue)
+                                           # without a terminal it refuses and exits 1
+
 # Clean removal when you no longer need a skill
 kedro skills uninstall kedro-catalog-config
 kedro skills list            # back to "not installed"
@@ -128,9 +135,9 @@ commands report anonymous usage events:
 
 | Event | Properties |
 |---|---|
-| `kedro_skills_install` | `skill_id`, `target_ides` (sorted, comma-separated), `install_all` (whether `--all` was used), `success` |
-| `kedro_skills_update` | `skills_updated` (count), `drift_detected` (whether locally modified skill files were found), `success` |
-| `kedro_skills_uninstall` | `skill_id` |
+| `kedro_skills_install` | `skill_id`, `target_ides` (sorted, comma-separated), `install_all` (whether `--all` was used), `success`, `drift_detected` (whether locally modified skill files were found), `conflicts_detected` (whether files not managed by kedro-skills were found at the skill's target paths) |
+| `kedro_skills_update` | `skills_updated` (count), `drift_detected` (whether locally modified skill files were found), `conflicts_detected` (whether files not managed by kedro-skills were found at target paths), `success` |
+| `kedro_skills_uninstall` | `skill_id`, `success`, `drift_detected` (whether locally modified skill files were found) |
 
 Skill ids are reported when they match a skill shipped with this package;
 anything else is sent as `unknown`. `kedro skills list` sends no event. No
