@@ -227,6 +227,30 @@ class TestUpdatePreservesIdes:
             kedro_project / ".claude/skills/kedro-catalog-config/SKILL.md"
         ).is_file()
 
+    def test_update_keeps_agents_md_only_install(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An install with no IDE wrappers must not gain them on update."""
+        monkeypatch.chdir(kedro_project)
+        runner = CliRunner()
+        result = runner.invoke(skills, ["install", "kedro-catalog-config", "--ide", ""])
+        assert result.exit_code == 0, result.output
+
+        result = runner.invoke(skills, ["update"])
+        assert result.exit_code == 0, result.output
+
+        assert not (kedro_project / ".cursor").exists()
+        assert not (kedro_project / ".github/instructions").exists()
+        assert not (kedro_project / ".claude").exists()
+        agents_md = (kedro_project / "AGENTS.md").read_text(encoding="utf-8")
+        assert "<!-- kedro-skills:kedro-catalog-config:start -->" in agents_md
+
+        files = read(kedro_project).skills["kedro-catalog-config"].files
+        assert {f.path for f in files} == {
+            ".agents/skills/kedro-catalog-config/SKILL.md",
+            "AGENTS.md",
+        }
+
 
 class TestUninstallDrift:
     def test_drift_no_flags_prompts_and_defaults_to_keep(
@@ -580,6 +604,24 @@ class TestRenamedSkills:
         assert "<!-- kedro-skills:kedro-catalog-config:start -->" in agents_md
 
         assert list(read(kedro_project).skills) == ["kedro-catalog-config"]
+
+    def test_update_moves_agents_md_only_install_without_widening(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _install_under_old_id(kedro_project, "catalog-config", [])
+        monkeypatch.chdir(kedro_project)
+
+        result = CliRunner().invoke(skills, ["update"])
+        assert result.exit_code == 0, result.output
+
+        assert not (kedro_project / ".cursor").exists()
+        assert not (kedro_project / ".github/instructions").exists()
+        assert not (kedro_project / ".claude").exists()
+        files = read(kedro_project).skills["kedro-catalog-config"].files
+        assert {f.path for f in files} == {
+            ".agents/skills/kedro-catalog-config/SKILL.md",
+            "AGENTS.md",
+        }
 
     def test_update_refuses_when_old_files_modified(
         self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
