@@ -2,6 +2,8 @@
 
 ## Major features and improvements
 - Added a skill evaluation harness in `evals/` (promptfoo, not packaged): each task runs with and without the skill, graded by code-block checks and an LLM judge. Includes a suite for `kedro-parameters-and-config` and `make eval`, `make eval-skill`, `make eval-config` and `make eval-test` targets.
+## Bug fixes and other changes
+- Fixed `kedro skills update` silently installing skills for non-desired IDEs
 
 # Release 0.3.0
 
