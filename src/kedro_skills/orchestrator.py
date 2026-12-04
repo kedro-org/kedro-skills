@@ -298,9 +298,7 @@ def update_skills(project_root: Path, force: bool = False) -> list[OperationResu
             for rec in installed.skills[installed_id].files
         ]
         installed_ides = _infer_ides_from_records(records)
-        result = install_skill(
-            skill_id, project_root, ides=installed_ides or None, force=force
-        )
+        result = install_skill(skill_id, project_root, ides=installed_ides, force=force)
         results.append(
             OperationResult(
                 skill_id=result.skill_id,

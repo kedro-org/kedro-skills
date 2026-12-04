@@ -227,6 +227,30 @@ class TestUpdatePreservesIdes:
             kedro_project / ".claude/skills/kedro-catalog-config/SKILL.md"
         ).is_file()
 
+    def test_update_keeps_agents_md_only_install(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An install with no IDE wrappers must not gain them on update."""
+        monkeypatch.chdir(kedro_project)
+        runner = CliRunner()
+        result = runner.invoke(skills, ["install", "kedro-catalog-config", "--ide", ""])
+        assert result.exit_code == 0, result.output
+
+        result = runner.invoke(skills, ["update"])
+        assert result.exit_code == 0, result.output
+
+        assert not (kedro_project / ".cursor").exists()
+        assert not (kedro_project / ".github/instructions").exists()
+        assert not (kedro_project / ".claude").exists()
+        agents_md = (kedro_project / "AGENTS.md").read_text(encoding="utf-8")
+        assert "<!-- kedro-skills:kedro-catalog-config:start -->" in agents_md
+
+        files = read(kedro_project).skills["kedro-catalog-config"].files
+        assert {f.path for f in files} == {
+            ".agents/skills/kedro-catalog-config/SKILL.md",
+            "AGENTS.md",
+        }
+
 
 class TestUninstallDrift:
     def test_drift_no_flags_prompts_and_defaults_to_keep(
@@ -793,25 +817,23 @@ class TestRenamedSkills:
 
         assert list(read(kedro_project).skills) == ["kedro-catalog-config"]
 
-    def test_update_refuses_over_unmanaged_file_and_exits_1(
+    def test_update_moves_agents_md_only_install_without_widening(
         self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Moving to the new id must not overwrite an unmanaged file there."""
-        _install_under_old_id(kedro_project, "catalog-config", ["cursor"])
-        new_rule = kedro_project / ".cursor/rules/kedro-catalog-config.mdc"
-        new_rule.write_text("user's own rule\n", encoding="utf-8")
+        _install_under_old_id(kedro_project, "catalog-config", [])
         monkeypatch.chdir(kedro_project)
-        # update never prompts, even when it could.
-        monkeypatch.setattr(cli, "_is_interactive", lambda: True)
 
         result = CliRunner().invoke(skills, ["update"])
-        assert result.exit_code == 1, result.output
-        assert "Update of 'kedro-catalog-config' refused." in result.output
-        assert ".cursor/rules/kedro-catalog-config.mdc" in result.output
-        assert "Overwrite" not in result.output
+        assert result.exit_code == 0, result.output
 
-        assert new_rule.read_text(encoding="utf-8") == "user's own rule\n"
-        assert list(read(kedro_project).skills) == ["catalog-config"]
+        assert not (kedro_project / ".cursor").exists()
+        assert not (kedro_project / ".github/instructions").exists()
+        assert not (kedro_project / ".claude").exists()
+        files = read(kedro_project).skills["kedro-catalog-config"].files
+        assert {f.path for f in files} == {
+            ".agents/skills/kedro-catalog-config/SKILL.md",
+            "AGENTS.md",
+        }
 
     def test_update_refuses_when_old_files_modified(
         self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch

@@ -4,6 +4,7 @@
 - Fixed `kedro skills install` silently overwriting files it doesn't manage, including files kept by `kedro skills uninstall --keep-modified`. When such a file is at one of the skill's target paths and differs from the skill's version, install now asks before overwriting it; without a terminal, it refuses and names the files. `--force` overwrites them. A file identical to the skill's version is taken under management without asking.
 - `kedro skills install` and `kedro skills update` exit with status 1 when they refuse to overwrite files they don't manage, so CI can tell a refused run from a successful one. Refusals over edited managed files still exit 0.
 - The install telemetry event now includes `drift_detected` and `conflicts_detected` fields, and the update event includes `conflicts_detected`.
+- Fixed `kedro skills update` silently installing skills for non-desired IDEs
 
 # Release 0.3.0
 
