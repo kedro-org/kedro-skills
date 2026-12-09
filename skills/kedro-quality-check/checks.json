@@ -1,0 +1,92 @@
+{
+  "version": 2,
+  "about": "Decision tables for the criteria whose verdicts moved between repeated runs. For these criteria the status is worked out by scripts/apply_checks.py, not judged. Status: any core check answered 'no' gives fail; 3 or more minor checks answered 'no' also give fail; otherwise any minor 'no' gives mixed; otherwise pass. 'n/a' checks are left out; if fewer than half the checks could be answered the status is mixed. Only these checks can lower the status of these criteria. Anything else the reviewer notices is kept as unscored observations. Data size never changes an answer. A fact can feed more than one check when the rules list it under more than one criterion (file writes in nodes are both a catalog and an I/O problem). Checks with owner 'script' are answered by scripts/collect_facts.py; checks with owner 'ai' (none at the moment) are answered by the reviewer.",
+  "status_rule": {"minor_no_for_fail": 3, "min_answered_share": 0.5},
+  "criteria": {
+    "FA-02": {
+      "title": "Data catalog",
+      "group": "functional_appropriateness",
+      "source": "kedro-rules.md: Data catalog",
+      "checks": [
+        {"id": "FA-02.1", "severity": "core", "owner": "script",
+         "text": "No node code reads or writes files itself (open(), pandas read_* or to_*, savefig, Path.read_*/write_*, mkdir and similar). Data goes through the catalog."},
+        {"id": "FA-02.2", "severity": "core", "owner": "script",
+         "text": "No node code loads or saves datasets, or builds config, itself (catalog.load or .save, SomeDataset(...).load(), DataCatalog(...), OmegaConfigLoader(...), KedroSession, bootstrap_project)."},
+        {"id": "FA-02.3", "severity": "core", "owner": "script",
+         "text": "No node code contains a hard-coded data file path (a string such as 'data/01_raw/x.csv' or one ending in a data-file extension)."},
+        {"id": "FA-02.4", "severity": "minor", "owner": "script",
+         "text": "No two catalog entries point at the same filepath (transcoded versions of one dataset, name@a and name@b, are allowed to)."},
+        {"id": "FA-02.5", "severity": "minor", "owner": "script",
+         "text": "There is no group of 3 or more catalog entries with the same type whose filepaths differ only by the entry's own name; such groups are written as one dataset factory."},
+        {"id": "FA-02.6", "severity": "minor", "owner": "script",
+         "text": "Every node output is either used by another node or saved through the catalog. Nothing is computed and then thrown away."}
+      ]
+    },
+    "PE-04": {
+      "title": "No unnecessary I/O or unused inputs",
+      "group": "performance_efficiency",
+      "source": "skill-defined",
+      "checks": [
+        {"id": "PE-04.1", "severity": "minor", "owner": "script",
+         "text": "No node declares an input that is saved on disk (a persisted catalog dataset) and then never reads it."},
+        {"id": "PE-04.2", "severity": "minor", "owner": "script",
+         "text": "No node declares a parameter or an in-memory input that its function never reads."},
+        {"id": "PE-04.3", "severity": "core", "owner": "script",
+         "text": "No node code writes files itself (pandas to_*, savefig, write_text or write_bytes, open() for writing, mkdir, np.save, joblib.dump and similar). Every write goes through the catalog."}
+      ]
+    },
+    "MA-02": {
+      "title": "Pipeline design and modularity",
+      "group": "maintainability",
+      "source": "kedro-rules.md: Pipeline design and modularity",
+      "checks": [
+        {"id": "MA-02.1", "severity": "minor", "owner": "script",
+         "text": "A project with more than 5 nodes registers at least 2 pipelines by name besides __default__, so the flow is split into stages."},
+        {"id": "MA-02.2", "severity": "minor", "owner": "script",
+         "text": "Every node has an explicit name, so the names in --from-nodes, --to-nodes and Kedro-Viz are readable and do not change when inputs change."},
+        {"id": "MA-02.3", "severity": "minor", "owner": "script",
+         "text": "No dataset is written by more than one node across the project's pipelines."},
+        {"id": "MA-02.4", "severity": "core", "owner": "script",
+         "text": "No two pipeline modules without a namespace use 2 or more of the same node functions (no copy-pasted pipelines)."},
+        {"id": "MA-02.5", "severity": "core", "owner": "script",
+         "text": "Each pipeline module can run on its own: every dataset it needs from outside itself is saved on disk through the catalog, or is a parameter."}
+      ]
+    },
+    "MA-04": {
+      "title": "Hooks and logging",
+      "group": "maintainability",
+      "source": "kedro-rules.md: Hooks and logging",
+      "checks": [
+        {"id": "MA-04.1", "severity": "minor", "owner": "script",
+         "text": "There are no print() calls in node code."},
+        {"id": "MA-04.2", "severity": "minor", "owner": "script",
+         "text": "There are no ad hoc timers in node code (time.time(), time.perf_counter(), time.monotonic(), time.process_time())."},
+        {"id": "MA-04.3", "severity": "core", "owner": "script",
+         "text": "No logging or print call in node code passes a whole DataFrame (a function parameter typed as a DataFrame) or a credential (a value whose name contains password, secret, token, api_key or credential)."},
+        {"id": "MA-04.4", "severity": "minor", "owner": "script",
+         "text": "Node code reports through the standard logging module (at least one logger or logging call in node code). Having no hooks is not a problem on its own."},
+        {"id": "MA-04.5", "severity": "minor", "owner": "script",
+         "text": "The project registers at least one hook for cross-cutting needs: a non-empty HOOKS in settings.py, or a kedro.hooks entry point in pyproject.toml."}
+      ]
+    },
+    "MA-05": {
+      "title": "Docs and visualisation",
+      "group": "maintainability",
+      "source": "kedro-rules.md: Docs and visualisation",
+      "checks": [
+        {"id": "MA-05.1", "severity": "core", "owner": "script",
+         "text": "README.md exists and is not the unedited `kedro new` template (the template sentence 'This is your new Kedro project' with only the template's own headings)."},
+        {"id": "MA-05.2", "severity": "minor", "owner": "script",
+         "text": "README.md explains how to run the project (it mentions `kedro run`)."},
+        {"id": "MA-05.3", "severity": "minor", "owner": "script",
+         "text": "At least 80% of node functions have a docstring."},
+        {"id": "MA-05.4", "severity": "minor", "owner": "script",
+         "text": "No node or dataset has a placeholder name (for example node1, df2, data, tmp_x, dummy_x, x_final2)."},
+        {"id": "MA-05.5", "severity": "minor", "owner": "script",
+         "text": "At least half of the catalog entries in conf/base have a comment on the line directly above them or on the same line (the kedro new header comment does not count)."},
+        {"id": "MA-05.6", "severity": "minor", "owner": "script",
+         "text": "Every project path the README names exists (paths starting with conf/, src/, data/, tests/, docs/ or notebooks/; placeholders, wildcards, git-ignored paths and dataset locations in example catalog entries are skipped)."}
+      ]
+    }
+  }
+}
