@@ -62,14 +62,19 @@ def _has_conflicts(result: OperationResult) -> bool:
     return bool(result.conflicts) or bool(result.overwritten)
 
 
+def _has_drift(result: OperationResult) -> bool:
+    """Return True if edited managed files were refused over or overwritten."""
+    return bool(result.refused) or bool(result.overwritten_drift)
+
+
 def track_install(
     result: OperationResult, install_all: bool, project_root: Path
 ) -> None:
     """Report one completed (or refused) install of a single skill.
 
     ``drift_detected`` means managed files had been edited; ``conflicts_detected``
-    means unmanaged files sat at target paths, whether the install refused or
-    overwrote them.
+    means unmanaged files sat at target paths.  Both are true whether the
+    install refused or overwrote the files.
     """
     track_event(
         EVENT_INSTALL,
@@ -78,7 +83,7 @@ def track_install(
             "target_ides": ",".join(sorted(result.requested_ides)),
             "install_all": install_all,
             "success": bool(result.written),
-            "drift_detected": bool(result.refused),
+            "drift_detected": _has_drift(result),
             "conflicts_detected": _has_conflicts(result),
         },
         project_root,
@@ -101,14 +106,20 @@ def track_install_failure(
 
 
 def track_update(results: list[OperationResult], project_root: Path) -> None:
-    """Report one `kedro skills update` run, summarised across all skills."""
+    """Report one `kedro skills update` run, summarised across all skills.
+
+    ``success`` is false when any skill was refused, over edited or unmanaged
+    files.
+    """
     track_event(
         EVENT_UPDATE,
         {
             "skills_updated": sum(1 for result in results if result.written),
-            "drift_detected": any(result.refused for result in results),
+            "drift_detected": any(_has_drift(result) for result in results),
             "conflicts_detected": any(_has_conflicts(result) for result in results),
-            "success": True,
+            "success": not any(
+                result.refused or result.conflicts for result in results
+            ),
         },
         project_root,
     )

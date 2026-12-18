@@ -28,6 +28,7 @@ def _result(
     *,
     conflicts: bool = False,
     overwritten: bool = False,
+    overwritten_drift: bool = False,
 ) -> OperationResult:
     return OperationResult(
         skill_id=skill_id,
@@ -37,6 +38,7 @@ def _result(
         refused=[_DRIFT] if refused else [],
         conflicts=[_DRIFT] if conflicts else [],
         overwritten=[_DRIFT] if overwritten else [],
+        overwritten_drift=[_DRIFT] if overwritten_drift else [],
     )
 
 
@@ -161,6 +163,21 @@ class TestTrackInstall:
         assert properties["success"] is True
         assert properties["conflicts_detected"] is True
 
+    def test_overwritten_drift_is_reported(
+        self, sent_events: list[tuple[str, dict[str, Any]]], tmp_path: Path
+    ) -> None:
+        """Edited managed files overwritten with --force still count as drift."""
+        telemetry.track_install(
+            _result("install", overwritten_drift=True),
+            install_all=False,
+            project_root=tmp_path,
+        )
+
+        _, properties = sent_events[0]
+        assert properties["success"] is True
+        assert properties["drift_detected"] is True
+        assert properties["conflicts_detected"] is False
+
     def test_install_failure_masks_unknown_id(
         self, sent_events: list[tuple[str, dict[str, Any]]], tmp_path: Path
     ) -> None:
@@ -194,7 +211,7 @@ class TestTrackUpdate:
                     "skills_updated": 1,
                     "drift_detected": True,
                     "conflicts_detected": False,
-                    "success": True,
+                    "success": False,
                 },
             )
         ]
@@ -212,6 +229,22 @@ class TestTrackUpdate:
         _, properties = sent_events[0]
         assert properties["drift_detected"] is False
         assert properties["conflicts_detected"] is True
+        assert properties["success"] is False
+
+    def test_forced_update_reports_drift_and_success(
+        self, sent_events: list[tuple[str, dict[str, Any]]], tmp_path: Path
+    ) -> None:
+        results = [
+            _result("update", overwritten_drift=True),
+            _result("update", overwritten=True, skill_id="other"),
+        ]
+
+        telemetry.track_update(results, tmp_path)
+
+        _, properties = sent_events[0]
+        assert properties["drift_detected"] is True
+        assert properties["conflicts_detected"] is True
+        assert properties["success"] is True
 
     def test_nothing_installed(
         self, sent_events: list[tuple[str, dict[str, Any]]], tmp_path: Path
