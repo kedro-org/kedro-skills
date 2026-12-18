@@ -3,7 +3,13 @@
 ## Major features and improvements
 - Added a skill evaluation harness in `evals/` (promptfoo, not packaged): each task runs with and without the skill, graded by code-block checks and an LLM judge. Includes a suite for `kedro-parameters-and-config` and `make eval`, `make eval-skill`, `make eval-config` and `make eval-test` targets.
 ## Bug fixes and other changes
+- Fixed `kedro skills install` silently overwriting files it doesn't manage, including files kept by `kedro skills uninstall --keep-modified`. When such a file is at one of the skill's target paths and differs from the skill's version, install now asks before overwriting it; without a terminal, it refuses and names the files. `--force` overwrites them. A file identical to the skill's version is taken under management without asking.
+- `kedro skills install` and `kedro skills update` exit with status 1 when they refuse to overwrite files they don't manage, so CI can tell a refused run from a successful one. Refusals over edited managed files alone still exit 0.
+- A file that matches the skill's version except for CRLF line endings (for example from a git `core.autocrlf` checkout) is taken under management instead of being reported as unmanaged.
+- `kedro skills install --all` accepts `all` at the overwrite question, to overwrite unmanaged files for every remaining skill without asking again.
+- The install telemetry event now includes `drift_detected` and `conflicts_detected` fields, and the update event includes `conflicts_detected`. Both fields count files that `--force` overwrote as well as refusals. The update event's `success` is now false when any skill was refused.
 - Fixed `kedro skills update` silently installing skills for non-desired IDEs
+- Re-installing a skill with `--ide` now keeps the IDEs it was already installed for. Before, their files stayed on disk but were dropped from kedro-skills' records.
 
 # Release 0.3.0
 

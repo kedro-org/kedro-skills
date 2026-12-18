@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from kedro_skills.installer import FileRecord, compute_sha256
+from kedro_skills.installer import FileRecord, PlannedFile, write_planned
 from kedro_skills.renderers._pointer import pointer_body
 
 if TYPE_CHECKING:
@@ -23,6 +23,11 @@ def render(skill: SkillMetadata, project_root: Path) -> list[FileRecord]:
     Returns a single-element list with a :class:`FileRecord` using
     ``kind="activation_wrapper"``.
     """
+    return [write_planned(planned, project_root) for planned in plan(skill)]
+
+
+def plan(skill: SkillMetadata) -> list[PlannedFile]:
+    """Return the file :func:`render` would write, without writing it."""
     scope = (
         f"globs: {', '.join(skill.paths)}\n" if skill.paths else "alwaysApply: false\n"
     )
@@ -36,15 +41,10 @@ def render(skill: SkillMetadata, project_root: Path) -> list[FileRecord]:
         f"{pointer_body(skill.id, skill.paths)}"
     )
 
-    rel = f".cursor/rules/{skill.id}.mdc"
-    dest = project_root / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(content, encoding="utf-8")
-
     return [
-        FileRecord(
-            path=rel,
-            sha256=compute_sha256(dest),
+        PlannedFile(
+            path=f".cursor/rules/{skill.id}.mdc",
+            content=content.encode("utf-8"),
             kind="activation_wrapper",
         )
     ]

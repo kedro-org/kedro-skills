@@ -69,12 +69,27 @@ an alias for the new name.
 | `kedro skills list` | Show available skills and their install status |
 | `kedro skills install <id>` | Install a skill for all supported IDEs |
 | `kedro skills install --all` | Install every available skill |
-| `kedro skills install --ide cursor,claude` | Restrict to specific IDEs |
-| `kedro skills install --force` | Overwrite even if files were hand-edited |
+| `kedro skills install --ide cursor,claude` | Restrict to specific IDEs. On a skill that is already installed, this adds IDEs; to remove one, uninstall the skill and install it again |
+| `kedro skills install --force` | Overwrite even if files were hand-edited or aren't managed by kedro-skills |
 | `kedro skills update` | Re-render all installed skills (picks up package upgrades) |
-| `kedro skills update --force` | Overwrite modified files during update |
+| `kedro skills update --force` | Overwrite modified or unmanaged files during update |
 | `kedro skills uninstall <id>` | Remove a skill and all its managed files |
 | `kedro skills uninstall --force` | Remove even if files were hand-edited |
+| `kedro skills uninstall --keep-modified` | Remove the skill but keep hand-edited files as unmanaged. Cannot be combined with `--force` |
+
+### When install and update refuse
+
+`install` and `update` never overwrite files silently. What happens depends on what they find at a skill's target paths:
+
+| Found | Without `--force` | Exit code |
+|---|---|---|
+| A managed file you edited | Refuses and names the file | 0 |
+| A file kedro-skills doesn't manage | Asks before overwriting it (with `--all`, answer `all` to overwrite for every remaining skill). Without a terminal, refuses | 1 if refused |
+| Both | Refuses without asking | 1 |
+
+`--force` overwrites all of these. When both kinds are present, it also overwrites the unmanaged files without asking about them.
+
+A refusal over edited files alone exits 0, so in CI the exit code doesn't show it. Check the output for `refused` instead.
 
 ## IDE-specific notes
 
@@ -115,6 +130,13 @@ echo "modified" > .cursor/rules/kedro-catalog-config.mdc
 kedro skills update          # refuses and names the modified file
 kedro skills update --force  # overwrites your edit with the managed version
 
+# Files kedro-skills doesn't manage are never overwritten silently
+echo "my own rule" > .cursor/rules/kedro-catalog-config.mdc
+kedro skills uninstall kedro-catalog-config --keep-modified  # keeps your edited file
+# install now asks before overwriting it; answer y to continue.
+# Without a terminal it refuses and exits 1; use --force to overwrite instead.
+kedro skills install kedro-catalog-config
+
 # Clean removal when you no longer need a skill
 kedro skills uninstall kedro-catalog-config
 kedro skills list            # back to "not installed"
@@ -128,9 +150,9 @@ commands report anonymous usage events:
 
 | Event | Properties |
 |---|---|
-| `kedro_skills_install` | `skill_id`, `target_ides` (sorted, comma-separated), `install_all` (whether `--all` was used), `success` |
-| `kedro_skills_update` | `skills_updated` (count), `drift_detected` (whether locally modified skill files were found), `success` |
-| `kedro_skills_uninstall` | `skill_id` |
+| `kedro_skills_install` | `skill_id`, `target_ides` (sorted, comma-separated), `install_all` (whether `--all` was used), `success`, `drift_detected` (whether locally modified skill files were found, whether the install refused or overwrote them), `conflicts_detected` (whether files not managed by kedro-skills were found at the skill's target paths, whether the install refused or overwrote them) |
+| `kedro_skills_update` | `skills_updated` (count), `drift_detected` (whether locally modified skill files were found, refused or overwritten), `conflicts_detected` (whether files not managed by kedro-skills were found at target paths, refused or overwritten), `success` (false when any skill was refused) |
+| `kedro_skills_uninstall` | `skill_id`, `success`, `drift_detected` (whether locally modified skill files were found) |
 
 Skill ids are reported when they match a skill shipped with this package;
 anything else is sent as `unknown`. `kedro skills list` sends no event. No

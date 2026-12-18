@@ -111,6 +111,8 @@ class TestTelemetryEvents:
                     "target_ides": "cursor",
                     "install_all": False,
                     "success": True,
+                    "drift_detected": False,
+                    "conflicts_detected": False,
                 },
             )
         ]
@@ -166,7 +168,12 @@ class TestTelemetryEvents:
         assert sent_events == [
             (
                 "kedro_skills_update",
-                {"skills_updated": 1, "drift_detected": False, "success": True},
+                {
+                    "skills_updated": 1,
+                    "drift_detected": False,
+                    "conflicts_detected": False,
+                    "success": True,
+                },
             )
         ]
 
@@ -182,7 +189,12 @@ class TestTelemetryEvents:
         assert sent_events == [
             (
                 "kedro_skills_update",
-                {"skills_updated": 0, "drift_detected": False, "success": True},
+                {
+                    "skills_updated": 0,
+                    "drift_detected": False,
+                    "conflicts_detected": False,
+                    "success": True,
+                },
             )
         ]
 

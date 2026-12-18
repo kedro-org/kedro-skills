@@ -1,8 +1,16 @@
 from __future__ import annotations
 
+import sys
+from typing import TYPE_CHECKING
+
 import click
 
 from kedro_skills.utils import find_project_root
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from kedro_skills.orchestrator import OperationResult
 
 
 @click.group(name="kedro-skills")
@@ -111,6 +119,79 @@ def _prompt_ide_selection(skill_id: str) -> list[str] | None:
     return selected
 
 
+def _is_interactive() -> bool:
+    """Return True when the user can answer a prompt."""
+    return sys.stdin.isatty()
+
+
+def _confirm_conflicts(
+    result: OperationResult,
+    project_root: Path,
+    ides: list[str] | None,
+    *,
+    offer_all: bool = False,
+    overwrite_all: bool = False,
+) -> tuple[OperationResult, str | None]:
+    """Ask before an install overwrites untracked files; re-run it on yes.
+
+    Only conflicts are asked about.  Drift on managed files still refuses and
+    needs ``--force``, and without a TTY the refusal stands.
+
+    *offer_all* adds an ``all`` answer, for ``install --all``; once it has been
+    given, pass *overwrite_all* to overwrite without asking again.
+
+    Returns the result to report (the forced re-run on ``y`` or ``all``,
+    otherwise *result* unchanged) and the answer given: ``"y"``, ``"n"``,
+    ``"all"``, or ``None`` when nothing was asked.
+    """
+    if not result.conflicts or result.refused:
+        return result, None
+    if not overwrite_all and not _is_interactive():
+        return result, None
+
+    from kedro_skills.orchestrator import install_skill  # noqa: PLC0415
+
+    if overwrite_all:
+        answer = "all"
+    else:
+        n = len(result.conflicts)
+        noun = "file exists" if n == 1 else "files exist"
+        click.echo(
+            f"\n  {n} {noun} but {'is' if n == 1 else 'are'} "
+            "not managed by kedro-skills:"
+        )
+        for d in result.conflicts:
+            click.echo(f"     {d.path}")
+        click.echo()
+        question = "  Overwrite with the skill's version?"
+        if offer_all:
+            answer = click.prompt(
+                question + " ('all' for every remaining skill)",
+                type=click.Choice(["y", "n", "all"], case_sensitive=False),
+                default="n",
+            ).lower()
+        else:
+            answer = "y" if click.confirm(question, default=False) else "n"
+
+    if answer == "n":
+        return result, answer
+    # The first call returned early without touching files or state, so a
+    # second call is safe.  force=True is only reached when nothing drifted.
+    forced = install_skill(result.skill_id, project_root, ides=ides, force=True)
+    return forced, answer
+
+
+def _exit_on_conflicts(results: list[OperationResult]) -> None:
+    """Exit with status 1 if any operation was refused over untracked files.
+
+    Lets CI tell a refused install apart from a successful one.  A refusal
+    over drift alone keeps exiting 0, as before this check existed; drift
+    together with conflicts exits 1.
+    """
+    if any(result.conflicts for result in results):
+        click.get_current_context().exit(1)
+
+
 @skills.command(name="install")
 @click.argument("skill_id", required=False)
 @click.option(
@@ -144,12 +225,24 @@ def install_cmd(
 
     if install_all:
         registry = load_registry()
+        results = []
+        overwrite_all = False
         for skill in registry:
             result = install_skill(
                 skill.id, project_root, ides=parsed_ides, force=force
             )
-            _print_result(result)
+            result, answer = _confirm_conflicts(
+                result,
+                project_root,
+                parsed_ides,
+                offer_all=True,
+                overwrite_all=overwrite_all,
+            )
+            overwrite_all = overwrite_all or answer == "all"
+            _print_result(result, list_conflicts=answer != "n")
             track_install(result, install_all=True, project_root=project_root)
+            results.append(result)
+        _exit_on_conflicts(results)
     elif skill_id:
         if parsed_ides is None:
             parsed_ides = _prompt_ide_selection(skill_id)
@@ -162,8 +255,10 @@ def install_cmd(
                 skill_id, install_all=False, project_root=project_root
             )
             raise click.ClickException(str(exc)) from exc
-        _print_result(result)
+        result, answer = _confirm_conflicts(result, project_root, parsed_ides)
+        _print_result(result, list_conflicts=answer != "n")
         track_install(result, install_all=False, project_root=project_root)
+        _exit_on_conflicts([result])
     else:
         raise click.UsageError("Provide a SKILL_ID or use --all.")
 
@@ -194,6 +289,7 @@ def update_cmd(force: bool) -> None:
         for result in results:
             _print_result(result)
     track_update(results, project_root)
+    _exit_on_conflicts(results)
 
 
 @skills.command(name="uninstall")
@@ -256,23 +352,32 @@ def _past_tense(operation: str) -> str:
     return mapping.get(operation, operation.capitalize() + "ed")
 
 
-def _print_result(result: object) -> None:
-    """Format and print an OperationResult."""
+def _print_result(result: object, list_conflicts: bool = True) -> None:
+    """Format and print an OperationResult.
+
+    *list_conflicts* is False when the conflicting files were just listed in
+    the overwrite prompt, so they are not printed twice.
+    """
     from kedro_skills.orchestrator import OperationResult  # noqa: PLC0415
 
     if not isinstance(result, OperationResult):
         return
 
-    if result.refused:
+    if result.refused or result.conflicts:
         click.echo(
-            f"\n⚠  {result.operation.capitalize()} of '{result.skill_id}' refused — "
-            f"the following files have been modified:"
+            f"\n⚠  {result.operation.capitalize()} of '{result.skill_id}' refused."
         )
-        for d in result.refused:
-            status = "deleted" if d.actual_sha256 is None else "modified"
-            if d.previous_id:
-                status += f", from previous id '{d.previous_id}'"
-            click.echo(f"     {d.path} ({status})")
+        if result.refused:
+            click.echo("   These files have been modified since installation:")
+            for d in result.refused:
+                status = "deleted" if d.actual_sha256 is None else "modified"
+                if d.previous_id:
+                    status += f", from previous id '{d.previous_id}'"
+                click.echo(f"     {d.path} ({status})")
+        if result.conflicts and list_conflicts:
+            click.echo("   These files exist but are not managed by kedro-skills:")
+            for d in result.conflicts:
+                click.echo(f"     {d.path}")
         click.echo("   Use --force to overwrite.")
     elif result.written or result.kept:
         verb = _past_tense(result.operation)

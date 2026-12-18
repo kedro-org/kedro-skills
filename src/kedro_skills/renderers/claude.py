@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from kedro_skills.installer import FileRecord, compute_sha256
+from kedro_skills.installer import FileRecord, PlannedFile, write_planned
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -32,15 +32,16 @@ def render(skill: SkillMetadata, project_root: Path) -> list[FileRecord]:
             f"Run write_canonical() for {skill.id!r} first."
         )
 
-    rel = f".claude/skills/{skill.id}/SKILL.md"
-    dest = project_root / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(canonical.read_bytes())
+    planned = plan(skill, canonical.read_bytes())
+    return [write_planned(p, project_root) for p in planned]
 
+
+def plan(skill: SkillMetadata, canonical: bytes) -> list[PlannedFile]:
+    """Return the copy :func:`render` would write from *canonical*, unwritten."""
     return [
-        FileRecord(
-            path=rel,
-            sha256=compute_sha256(dest),
+        PlannedFile(
+            path=f".claude/skills/{skill.id}/SKILL.md",
+            content=canonical,
             kind="managed_copy",
         )
     ]
