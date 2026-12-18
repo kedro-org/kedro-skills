@@ -42,7 +42,12 @@ class PlannedFile:
 
 
 def write_planned(planned: PlannedFile, project_root: Path) -> FileRecord:
-    """Write a whole-file *planned* entry to disk and return its record."""
+    """Write a *planned* whole-file entry and return its record.
+
+    Only for ``managed_copy`` and ``activation_wrapper`` entries.  An
+    ``agents_md_block`` must go through its renderer, because writing it here
+    would replace the whole ``AGENTS.md``.
+    """
     dest = project_root / planned.path
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(planned.content)

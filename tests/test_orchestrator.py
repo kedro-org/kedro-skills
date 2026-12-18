@@ -794,6 +794,93 @@ class TestInstallConflicts:
             c.path for c in orchestrator.find_conflicts(kedro_project, skill, [], set())
         ] == [".agents/skills/kedro-catalog-config/SKILL.md"]
 
+    def test_crlf_copy_of_the_skill_file_is_adopted(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A git core.autocrlf checkout has CRLF on disk; same text, so adopt."""
+        monkeypatch.chdir(kedro_project)
+        skill = get_skill("kedro-catalog-config")
+        planned = {p.path: p for p in orchestrator._plan_install(skill, ["cursor"])}
+        rule = kedro_project / _RULE
+        rule.parent.mkdir(parents=True)
+        rule.write_bytes(planned[_RULE].content.replace(b"\n", b"\r\n"))
+
+        result = CliRunner().invoke(
+            skills, ["install", "kedro-catalog-config", "--ide", "cursor"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "refused" not in result.output
+        assert _RULE in _recorded_paths(kedro_project, "kedro-catalog-config")
+
+    def test_drift_with_conflicts_refuses_without_asking(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Drift and conflicts together skip the prompt and exit 1; --force
+        then overwrites the unmanaged file without asking about it."""
+        monkeypatch.chdir(kedro_project)
+        rule = _leave_unmanaged_rule(kedro_project, "user edit\n")
+        runner = CliRunner()
+        result = runner.invoke(
+            skills, ["install", "kedro-catalog-config", "--ide", "claude"]
+        )
+        assert result.exit_code == 0, result.output
+        claude_copy = kedro_project / ".claude/skills/kedro-catalog-config/SKILL.md"
+        claude_copy.write_text("edited\n", encoding="utf-8")
+        monkeypatch.setattr(cli, "_is_interactive", lambda: True)
+
+        result = runner.invoke(
+            skills, ["install", "kedro-catalog-config", "--ide", "cursor"]
+        )
+        assert result.exit_code == 1, result.output
+        assert "Overwrite" not in result.output
+        assert "Use --force" in result.output
+        assert rule.read_text(encoding="utf-8") == "user edit\n"
+
+        forced = orchestrator.install_skill(
+            "kedro-catalog-config", kedro_project, ides=["cursor"], force=True
+        )
+        assert [d.path for d in forced.overwritten] == [_RULE]
+        assert [d.path for d in forced.overwritten_drift] == [
+            ".claude/skills/kedro-catalog-config/SKILL.md"
+        ]
+        assert rule.read_text(encoding="utf-8") != "user edit\n"
+
+    def test_declined_conflicts_are_listed_once(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        _leave_unmanaged_rule(kedro_project, "user edit\n")
+        monkeypatch.setattr(cli, "_is_interactive", lambda: True)
+
+        result = CliRunner().invoke(
+            skills, ["install", "kedro-catalog-config", "--ide", "cursor"], input="n\n"
+        )
+        assert result.exit_code == 1, result.output
+        assert result.output.count(_RULE) == 1
+        assert "refused" in result.output
+
+    def test_install_all_answer_all_overwrites_remaining_skills(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(kedro_project)
+        runner = CliRunner()
+        ids = ["kedro-catalog-config", "kedro-parameters-and-config"]
+        rules = [kedro_project / f".cursor/rules/{i}.mdc" for i in ids]
+        runner.invoke(skills, ["install", "--all", "--ide", "cursor"])
+        for skill_id, rule in zip(ids, rules, strict=True):
+            rule.write_text("user edit\n", encoding="utf-8")
+            runner.invoke(skills, ["uninstall", skill_id, "--keep-modified"])
+        monkeypatch.setattr(cli, "_is_interactive", lambda: True)
+
+        result = runner.invoke(
+            skills, ["install", "--all", "--ide", "cursor"], input="all\n"
+        )
+        assert result.exit_code == 0, result.output
+        assert result.output.count("Overwrite with the skill's version?") == 1
+        assert "refused" not in result.output
+        for rule in rules:
+            assert rule.read_text(encoding="utf-8") != "user edit\n"
+
     @pytest.mark.parametrize("ides", [None, [], ["cursor", "copilot", "claude"]])
     def test_plan_matches_what_install_records(
         self, kedro_project: Path, ides: list[str] | None

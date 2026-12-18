@@ -83,6 +83,8 @@ class OperationResult:
     conflicts: list[DriftedFile] = field(default_factory=list)
     # Untracked files that a forced operation did overwrite.
     overwritten: list[DriftedFile] = field(default_factory=list)
+    # Edited managed files that a forced operation did overwrite.
+    overwritten_drift: list[DriftedFile] = field(default_factory=list)
 
 
 def _extract_block(content: str, block_id: str) -> str | None:
@@ -178,7 +180,9 @@ def find_conflicts(
 
     Tracked paths are compared with forward slashes: versions up to 0.3.0
     recorded the canonical path with ``str(Path)``, which is backslashed on
-    Windows.
+    Windows.  Line endings are ignored when comparing whole files, so a copy
+    checked out with CRLF (git ``core.autocrlf``) is adopted, not flagged.
+    ``AGENTS.md`` blocks are read as text, which already turns CRLF into LF.
     """
     tracked = {(path.replace("\\", "/"), block_id) for path, block_id in tracked}
     conflicts: list[DriftedFile] = []
@@ -188,15 +192,25 @@ def find_conflicts(
         actual = _actual_sha256(
             project_root, planned.path, planned.kind, planned.block_id
         )
-        if actual is not None and actual != planned.sha256:
-            conflicts.append(
-                DriftedFile(
-                    path=planned.path,
-                    expected_sha256=planned.sha256,
-                    actual_sha256=actual,
-                )
+        if actual is None or actual == planned.sha256:
+            continue
+        if planned.kind != "agents_md_block" and _same_ignoring_crlf(
+            project_root / planned.path, planned.content
+        ):
+            continue
+        conflicts.append(
+            DriftedFile(
+                path=planned.path,
+                expected_sha256=planned.sha256,
+                actual_sha256=actual,
             )
+        )
     return conflicts
+
+
+def _same_ignoring_crlf(path: Path, content: bytes) -> bool:
+    """Return True if *path* holds *content* once CRLF is turned into LF."""
+    return path.read_bytes().replace(b"\r\n", b"\n") == content.replace(b"\r\n", b"\n")
 
 
 def _dispatch_renderers(
@@ -223,6 +237,15 @@ def install_skill(
 
     An install of the same skill under its old, pre-``kedro-`` id is replaced
     rather than left alongside the new one.
+
+    Nothing is written, and the result carries the reasons, when either:
+
+    * managed files were edited since they were installed (``refused``), or
+    * untracked files at the target paths differ from what would be written
+      (``conflicts``, see :func:`find_conflicts`).
+
+    *force* overwrites both, and lists what it overwrote in
+    ``overwritten_drift`` and ``overwritten``.
 
     *ides* adds to the IDEs the skill is already installed for: a re-install
     with a narrower list re-renders the existing IDE files too, so they stay
@@ -280,6 +303,7 @@ def install_skill(
         requested_ides=requested,
         written=all_records,
         overwritten=conflicts,
+        overwritten_drift=drifted,
     )
 
 
@@ -287,7 +311,9 @@ def update_skills(project_root: Path, force: bool = False) -> list[OperationResu
     """Re-install all currently installed skills for the IDEs they were installed for.
 
     A skill installed under its old, pre-``kedro-`` id is re-installed under its
-    new id.
+    new id.  Each skill goes through :func:`install_skill`, so it is refused
+    over edited or untracked files unless *force* is set; one refusal does not
+    stop the other skills.
     """
     from kedro_skills import state  # noqa: PLC0415
 
@@ -316,6 +342,7 @@ def update_skills(project_root: Path, force: bool = False) -> list[OperationResu
                 refused=result.refused,
                 conflicts=result.conflicts,
                 overwritten=result.overwritten,
+                overwritten_drift=result.overwritten_drift,
             )
         )
 
