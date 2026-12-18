@@ -5,6 +5,7 @@
 - `kedro skills install` and `kedro skills update` exit with status 1 when they refuse to overwrite files they don't manage, so CI can tell a refused run from a successful one. Refusals over edited managed files still exit 0.
 - The install telemetry event now includes `drift_detected` and `conflicts_detected` fields, and the update event includes `conflicts_detected`.
 - Fixed `kedro skills update` silently installing skills for non-desired IDEs
+- Re-installing a skill with `--ide` now keeps the IDEs it was already installed for. Before, their files stayed on disk but were dropped from kedro-skills' records.
 
 # Release 0.3.0
 

@@ -69,7 +69,7 @@ an alias for the new name.
 | `kedro skills list` | Show available skills and their install status |
 | `kedro skills install <id>` | Install a skill for all supported IDEs |
 | `kedro skills install --all` | Install every available skill |
-| `kedro skills install --ide cursor,claude` | Restrict to specific IDEs |
+| `kedro skills install --ide cursor,claude` | Restrict to specific IDEs. On a skill that is already installed, this adds IDEs; to remove one, uninstall the skill and install it again |
 | `kedro skills install --force` | Overwrite even if files were hand-edited or aren't managed by kedro-skills |
 | `kedro skills update` | Re-render all installed skills (picks up package upgrades) |
 | `kedro skills update --force` | Overwrite modified or unmanaged files during update |

@@ -223,6 +223,10 @@ def install_skill(
 
     An install of the same skill under its old, pre-``kedro-`` id is replaced
     rather than left alongside the new one.
+
+    *ides* adds to the IDEs the skill is already installed for: a re-install
+    with a narrower list re-renders the existing IDE files too, so they stay
+    recorded in state.  Removing an IDE takes an uninstall and a new install.
     """
     from kedro_skills import state  # noqa: PLC0415
 
@@ -232,6 +236,15 @@ def install_skill(
     )
     before = state.read(project_root)
     old_ids = _installed_old_ids(before, skill_id)
+    previous = [
+        rec
+        for installed_id in [skill_id, *old_ids]
+        if installed_id in before.skills
+        for rec in before.skills[installed_id].files
+    ]
+    if ides is not None:
+        installed_ides = _infer_ides_from_records(previous)
+        ides = [*ides, *(i for i in installed_ides if i not in ides)]
 
     drifted = check_drift_for_skill(project_root, skill_id)
     for old_id in old_ids:
@@ -239,12 +252,7 @@ def install_skill(
             replace(d, previous_id=old_id)
             for d in check_drift_for_skill(project_root, old_id)
         )
-    tracked = {
-        (rec.path, rec.block_id)
-        for installed_id in [skill_id, *old_ids]
-        if installed_id in before.skills
-        for rec in before.skills[installed_id].files
-    }
+    tracked = {(rec.path, rec.block_id) for rec in previous}
     conflicts = find_conflicts(project_root, skill, ides, tracked)
     if (drifted or conflicts) and not force:
         return OperationResult(

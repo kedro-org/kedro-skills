@@ -227,6 +227,38 @@ class TestUpdatePreservesIdes:
             kedro_project / ".claude/skills/kedro-catalog-config/SKILL.md"
         ).is_file()
 
+    def test_narrower_reinstall_keeps_existing_ides(
+        self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Re-installing for fewer IDEs keeps the others tracked, so a later
+        install does not flag kedro-skills' own files as unmanaged."""
+        monkeypatch.chdir(kedro_project)
+        runner = CliRunner()
+        result = runner.invoke(
+            skills, ["install", "kedro-catalog-config"], input="all\n"
+        )
+        assert result.exit_code == 0, result.output
+
+        result = runner.invoke(
+            skills, ["install", "kedro-catalog-config", "--ide", "cursor"]
+        )
+        assert result.exit_code == 0, result.output
+
+        recorded = {
+            f.path for f in read(kedro_project).skills["kedro-catalog-config"].files
+        }
+        assert {
+            ".cursor/rules/kedro-catalog-config.mdc",
+            ".github/instructions/kedro-catalog-config.instructions.md",
+            ".claude/skills/kedro-catalog-config/SKILL.md",
+        } <= recorded
+
+        result = runner.invoke(
+            skills, ["install", "kedro-catalog-config"], input="all\n"
+        )
+        assert result.exit_code == 0, result.output
+        assert "not managed by kedro-skills" not in result.output
+
     def test_update_keeps_agents_md_only_install(
         self, kedro_project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
